@@ -1,0 +1,39 @@
+{
+  "name": "amp",
+  "version": "0.1.0",
+  "description": "amp up your Claude Code setup — 10x your loop, one command.",
+  "license": "MIT",
+  "bin": {
+    "amp": "./bin/amp"
+  },
+  "files": [
+    "bin",
+    "skills",
+    "templates",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "claude-code",
+    "anthropic",
+    "agent",
+    "harness",
+    "loop",
+    "amp"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Graite0x/amp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Graite0x/amp/issues"
+  },
+  "homepage": "https://github.com/Graite0x/amp#readme",
+  "author": "Graite0x",
+  "dependencies": {
+    "picocolors": "^1.0.0"
+  }
+}

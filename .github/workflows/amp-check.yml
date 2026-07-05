@@ -1,0 +1,32 @@
+name: amp-check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: verify CLI parses + runs
+        run: |
+          node --check bin/amp
+          node bin/amp --version
+          node bin/amp --help
+
+      - name: verify JSON files valid
+        run: |
+          jq empty package.json
+          jq empty templates/feature_list.json
+
+      - name: verify shell scripts have valid syntax
+        run: |
+          bash -n templates/init.sh
+          bash -n install.sh

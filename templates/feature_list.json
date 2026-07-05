@@ -1,0 +1,117 @@
+[
+  {
+    "category": "infra",
+    "description": "Dev server starts and serves the landing page on localhost",
+    "steps": [
+      "Run ./init.sh from a clean clone",
+      "Wait for readiness log line",
+      "Open http://localhost:3000",
+      "See the landing page render without errors"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "User can sign up with email and password",
+    "steps": [
+      "Navigate to /signup",
+      "Enter a new email and password",
+      "Click the Create account button",
+      "Verify the user is redirected to /notes",
+      "Check that a session cookie is set"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "User can log in with existing credentials",
+    "steps": [
+      "Navigate to /login",
+      "Enter registered email and password",
+      "Click Sign in",
+      "Verify redirect to /notes",
+      "Confirm the user's name renders in the header"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "User can log out from any authenticated page",
+    "steps": [
+      "Click the account menu in the header",
+      "Click Log out",
+      "Verify redirect to /login",
+      "Confirm the session cookie is cleared"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "User can create a new note from the notes list",
+    "steps": [
+      "Navigate to /notes while logged in",
+      "Click the New note button",
+      "Verify a new empty note opens in the editor",
+      "Check that the note appears in the sidebar list"
+    ],
+    "passes": false
+  },
+  {
+    "category": "data",
+    "description": "Note edits autosave every two seconds",
+    "steps": [
+      "Open an existing note",
+      "Type new content in the editor",
+      "Wait two seconds without further typing",
+      "Reload the page",
+      "Verify the typed content is still present"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "User can delete a note from the sidebar",
+    "steps": [
+      "Right-click a note in the sidebar",
+      "Click Delete",
+      "Confirm the deletion in the modal",
+      "Verify the note is removed from the sidebar",
+      "Reload and confirm the note is still gone"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "User can search notes by title and body text",
+    "steps": [
+      "Focus the search input in the sidebar",
+      "Type a query that matches an existing note",
+      "Verify matching notes are filtered in the list",
+      "Clear the query and confirm all notes reappear"
+    ],
+    "passes": false
+  },
+  {
+    "category": "ux",
+    "description": "User can toggle between light and dark theme",
+    "steps": [
+      "Open the account menu",
+      "Click the theme toggle",
+      "Verify colors switch immediately without reload",
+      "Reload the page and confirm the choice persists"
+    ],
+    "passes": false
+  },
+  {
+    "category": "ux",
+    "description": "Notes list shows an empty state when no notes exist",
+    "steps": [
+      "Sign up as a fresh user",
+      "Navigate to /notes",
+      "Verify the empty-state illustration and copy render",
+      "Click the Create your first note call to action",
+      "Confirm a new note opens in the editor"
+    ],
+    "passes": false
+  }
+]

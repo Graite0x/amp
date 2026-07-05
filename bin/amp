@@ -1,0 +1,393 @@
+#!/usr/bin/env node
+
+const fs = require('fs');
+const path = require('path');
+const readline = require('readline');
+
+const VERSION = '0.1.0';
+const ROOT = process.cwd();
+const PKG_ROOT = path.resolve(__dirname, '..');
+const TEMPLATES_DIR = path.join(PKG_ROOT, 'templates');
+const SKILLS_DIR = path.join(PKG_ROOT, 'skills');
+const AMP_DIR = path.join(ROOT, '.amp');
+const LAST_BOOST_FILE = path.join(AMP_DIR, 'last-boost.json');
+
+// --- color helpers (no deps) ---
+const useColor = process.stdout.isTTY && process.env.NO_COLOR !== '1';
+const c = (code) => (s) => useColor ? `\x1b[${code}m${s}\x1b[0m` : String(s);
+const green = c('32');
+const red = c('31');
+const yellow = c('33');
+const cyan = c('36');
+const dim = c('2');
+const bold = c('1');
+const magenta = c('35');
+
+const CHECK = green('✅');
+const CROSS = red('❌');
+const WARN = yellow('⚠');
+const STAR = yellow('⭐');
+
+// --- weighting scheme for capacity % ---
+// total = 100. weights chosen from the harness post's priority order.
+const WEIGHTS = {
+  claudeMd: 15,
+  initSh: 15,
+  stopSh: 5,
+  testSh: 5,
+  resetSh: 3,
+  featureListPresent: 12,
+  featureListValid: 10,
+  progressTxt: 10,
+  progressSections: 5,
+  claudeDir: 5,
+  skillsDir: 5,
+  hooksConfig: 5,
+  gitInit: 5,
+};
+const TOTAL_WEIGHT = Object.values(WEIGHTS).reduce((a, b) => a + b, 0);
+
+// --- fs helpers ---
+function exists(p) { try { fs.accessSync(p); return true; } catch { return false; } }
+function readText(p) { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } }
+function readJson(p) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } }
+
+function walk(dir) {
+  const out = [];
+  if (!exists(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walk(full));
+    else out.push(full);
+  }
+  return out;
+}
+
+function copyFileIfMissing(src, dst) {
+  if (exists(dst)) return { skipped: true, path: dst };
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  fs.copyFileSync(src, dst);
+  try { const st = fs.statSync(src); if (st.mode & 0o111) fs.chmodSync(dst, st.mode); } catch {}
+  return { skipped: false, path: dst };
+}
+
+// --- scan ---
+function runScan(opts = {}) {
+  const results = [];
+  const push = (key, status, label, note) => results.push({ key, status, label, note, weight: WEIGHTS[key] || 0 });
+
+  // CLAUDE.md
+  const claudeMd = readText(path.join(ROOT, 'CLAUDE.md'));
+  if (claudeMd && claudeMd.trim().length > 200) push('claudeMd', 'ok', 'CLAUDE.md (project instructions)');
+  else if (claudeMd) push('claudeMd', 'warn', 'CLAUDE.md (thin — <200 chars)');
+  else push('claudeMd', 'missing', 'CLAUDE.md');
+
+  // init.sh
+  const initSh = path.join(ROOT, 'init.sh');
+  if (exists(initSh)) {
+    const text = readText(initSh) || '';
+    const executable = (() => { try { return (fs.statSync(initSh).mode & 0o111) !== 0; } catch { return false; } })();
+    if (executable && text.length > 40) push('initSh', 'ok', 'init.sh (executable, one-command setup)');
+    else push('initSh', 'warn', 'init.sh present but not executable or empty');
+  } else push('initSh', 'missing', 'init.sh');
+
+  // stop.sh / test.sh / reset.sh
+  for (const [key, name] of [['stopSh', 'stop.sh'], ['testSh', 'test.sh'], ['resetSh', 'reset.sh']]) {
+    const p = path.join(ROOT, name);
+    if (exists(p)) push(key, 'ok', name);
+    else push(key, 'missing', name);
+  }
+
+  // feature_list.json
+  const flPath = path.join(ROOT, 'feature_list.json');
+  if (exists(flPath)) {
+    push('featureListPresent', 'ok', 'feature_list.json');
+    const data = readJson(flPath);
+    if (Array.isArray(data) && data.length > 0) {
+      const bad = data.filter((e) => !e || typeof e.description !== 'string' || !Array.isArray(e.steps) || e.steps.length === 0 || typeof e.passes !== 'boolean');
+      if (bad.length === 0) push('featureListValid', 'ok', `feature_list.json (${data.length} entries, all valid)`);
+      else push('featureListValid', 'warn', `feature_list.json (${bad.length}/${data.length} entries incomplete)`);
+    } else {
+      push('featureListValid', 'warn', 'feature_list.json is empty or not an array');
+    }
+  } else {
+    push('featureListPresent', 'missing', 'feature_list.json');
+    push('featureListValid', 'missing', 'feature_list.json entries valid');
+  }
+
+  // claude-progress.txt
+  const progressPath = path.join(ROOT, 'claude-progress.txt');
+  const progress = readText(progressPath);
+  if (progress) {
+    push('progressTxt', 'ok', 'claude-progress.txt');
+    const sections = ["What's done", "What's in progress", "What's next", "Notes for the next session"];
+    const missing = sections.filter((s) => !progress.includes(s));
+    if (missing.length === 0) push('progressSections', 'ok', 'claude-progress.txt (all 4 sections)');
+    else push('progressSections', 'warn', `claude-progress.txt (missing: ${missing.join(', ')})`);
+  } else {
+    push('progressTxt', 'missing', 'claude-progress.txt');
+    push('progressSections', 'missing', 'claude-progress.txt sections');
+  }
+
+  // .claude/ dir
+  const claudeDir = path.join(ROOT, '.claude');
+  if (exists(claudeDir)) push('claudeDir', 'ok', '.claude/ directory');
+  else push('claudeDir', 'missing', '.claude/ directory');
+
+  // .claude/skills
+  const skillsDir = path.join(claudeDir, 'skills');
+  if (exists(skillsDir)) {
+    const skills = walk(skillsDir).filter((f) => f.endsWith('SKILL.md') || f.endsWith('.md'));
+    if (skills.length > 0) push('skillsDir', 'ok', `.claude/skills/ (${skills.length} skill files)`);
+    else push('skillsDir', 'warn', '.claude/skills/ (empty)');
+  } else push('skillsDir', 'missing', '.claude/skills/');
+
+  // hooks (settings.json)
+  const settingsPath = path.join(claudeDir, 'settings.json');
+  const settings = readJson(settingsPath);
+  if (settings && settings.hooks && Object.keys(settings.hooks).length > 0) {
+    push('hooksConfig', 'ok', `.claude/settings.json (hooks: ${Object.keys(settings.hooks).join(', ')})`);
+  } else if (settings) push('hooksConfig', 'warn', '.claude/settings.json (no hooks configured)');
+  else push('hooksConfig', 'missing', '.claude/settings.json');
+
+  // git
+  if (exists(path.join(ROOT, '.git'))) push('gitInit', 'ok', 'git initialized');
+  else push('gitInit', 'missing', 'git repository');
+
+  // compute capacity
+  let earned = 0;
+  for (const r of results) {
+    if (r.status === 'ok') earned += r.weight;
+    else if (r.status === 'warn') earned += r.weight * 0.5;
+  }
+  const capacity = Math.round((earned / TOTAL_WEIGHT) * 100);
+
+  if (!opts.silent) printReport(results, capacity);
+  return { results, capacity };
+}
+
+function capacityColor(pct) {
+  if (pct >= 80) return green;
+  if (pct >= 50) return yellow;
+  return red;
+}
+
+function printReport(results, capacity) {
+  console.log('');
+  console.log(bold(cyan('  amp scan')) + dim(`  —  ${path.basename(ROOT)}`));
+  console.log(dim('  ' + '─'.repeat(52)));
+  for (const r of results) {
+    const icon = r.status === 'ok' ? CHECK : r.status === 'warn' ? WARN : CROSS;
+    const label = r.status === 'missing' ? dim(r.label) : r.label;
+    console.log(`  ${icon}  ${label}`);
+  }
+  console.log(dim('  ' + '─'.repeat(52)));
+  const col = capacityColor(capacity);
+  const bar = renderBar(capacity);
+  console.log(`  ${bold('capacity')}  ${bar}  ${col(bold(capacity + '%'))}`);
+  console.log('');
+  if (capacity < 100) console.log(dim('  run ') + cyan('npx amp boost') + dim(' to install the missing pieces.'));
+  console.log('');
+}
+
+function renderBar(pct) {
+  const width = 24;
+  const filled = Math.round((pct / 100) * width);
+  const col = capacityColor(pct);
+  return col('█'.repeat(filled)) + dim('░'.repeat(width - filled));
+}
+
+// --- boost ---
+function collectTemplateFiles() {
+  const items = [];
+  const roots = [
+    { src: TEMPLATES_DIR, prefix: '' },
+    { src: SKILLS_DIR, prefix: path.join('.claude', 'skills') },
+  ];
+  for (const { src, prefix } of roots) {
+    if (!exists(src)) continue;
+    for (const file of walk(src)) {
+      const rel = path.relative(src, file);
+      const dst = path.join(ROOT, prefix, rel);
+      items.push({ src: file, dst });
+    }
+  }
+  return items;
+}
+
+function runBoost() {
+  console.log('');
+  console.log(bold(magenta('  amp boost')) + dim('  —  installing bespoke pieces'));
+  console.log(dim('  ' + '─'.repeat(52)));
+
+  const before = runScan({ silent: true }).capacity;
+  const items = collectTemplateFiles();
+
+  if (items.length === 0) {
+    console.log('  ' + yellow('no bundled templates found. amp package may be broken.'));
+    console.log('  ' + dim(`looked in: ${TEMPLATES_DIR}`));
+    console.log('');
+    return 1;
+  }
+
+  const added = [];
+  const skipped = [];
+  for (const { src, dst } of items) {
+    const res = copyFileIfMissing(src, dst);
+    if (res.skipped) skipped.push(dst);
+    else added.push(dst);
+  }
+
+  for (const p of added) console.log(`  ${CHECK} added   ${dim(path.relative(ROOT, p))}`);
+  for (const p of skipped) console.log(`  ${dim('·')} kept    ${dim(path.relative(ROOT, p) + ' (already exists)')}`);
+
+  // write last-boost record
+  fs.mkdirSync(AMP_DIR, { recursive: true });
+  const record = {
+    ts: new Date().toISOString(),
+    version: VERSION,
+    added: added.map((p) => path.relative(ROOT, p)),
+    skipped: skipped.map((p) => path.relative(ROOT, p)),
+  };
+  fs.writeFileSync(LAST_BOOST_FILE, JSON.stringify(record, null, 2));
+
+  console.log(dim('  ' + '─'.repeat(52)));
+  const after = runScan({ silent: true }).capacity;
+  const delta = after - before;
+  const deltaStr = delta > 0 ? green('+' + delta) : delta < 0 ? red(String(delta)) : dim('±0');
+  console.log(`  ${bold('capacity')}  ${dim(before + '%')} → ${capacityColor(after)(bold(after + '%'))}   ${deltaStr}${dim('%')}`);
+  console.log('');
+  console.log(dim(`  added ${added.length} file(s), kept ${skipped.length}.`));
+  console.log(dim('  run ') + cyan('npx amp scan') + dim(' anytime to re-check.'));
+  console.log('');
+  return 0;
+}
+
+// --- show ---
+function runShow() {
+  console.log('');
+  console.log(bold(cyan('  amp show')) + dim('  —  last boost'));
+  console.log(dim('  ' + '─'.repeat(52)));
+  const rec = readJson(LAST_BOOST_FILE);
+  if (!rec) {
+    console.log('  ' + yellow('no boost recorded yet. run ') + cyan('npx amp boost') + yellow(' first.'));
+    console.log('');
+    return 1;
+  }
+  console.log(`  ${dim('when:')}  ${rec.ts}`);
+  console.log(`  ${dim('amp:')}   v${rec.version}`);
+  console.log('');
+  console.log(`  ${bold('added')} (${rec.added.length}):`);
+  for (const p of rec.added) console.log(`    ${CHECK} ${p}`);
+  if (rec.skipped.length) {
+    console.log('');
+    console.log(`  ${bold('kept')} (${rec.skipped.length}):`);
+    for (const p of rec.skipped) console.log(`    ${dim('· ' + p)}`);
+  }
+  console.log('');
+  return 0;
+}
+
+// --- init ---
+function ask(rl, q) { return new Promise((res) => rl.question(q, (a) => res(a.trim()))); }
+
+async function runInit() {
+  console.log('');
+  console.log(bold(magenta('  amp init')) + dim('  —  scaffold a fresh harness'));
+  console.log(dim('  ' + '─'.repeat(52)));
+
+  const interactive = process.stdout.isTTY && process.stdin.isTTY && !process.argv.includes('--yes');
+  let projectName = path.basename(ROOT);
+  let stack = 'generic';
+
+  if (interactive) {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    projectName = (await ask(rl, `  project name (${projectName}): `)) || projectName;
+    stack = (await ask(rl, '  stack [node/python/generic] (generic): ')) || 'generic';
+    rl.close();
+  } else {
+    console.log(dim('  non-interactive mode — using defaults.'));
+  }
+
+  // seed minimal harness files if missing
+  const seeds = {
+    'CLAUDE.md': `# ${projectName}\n\nProject conventions for Claude Code sessions.\n\nSee \`feature_list.json\` for what to build. See \`claude-progress.txt\` for shift notes.\n`,
+    'init.sh': `#!/usr/bin/env bash\nset -euo pipefail\n# amp: idempotent one-command setup. must finish under 120s.\necho "init.sh: nothing to do yet — edit me."\n`,
+    'stop.sh': `#!/usr/bin/env bash\nset -euo pipefail\n# amp: cleanly kill the dev server started by init.sh.\necho "stop.sh: nothing to stop yet — edit me."\n`,
+    'test.sh': `#!/usr/bin/env bash\nset -euo pipefail\n# amp: run the test suite. exit non-zero on any failure.\necho "test.sh: no tests yet — edit me."\n`,
+    'feature_list.json': JSON.stringify([
+      { category: 'infra', description: 'init.sh brings up the dev server end-to-end', steps: ['Clone the repo', 'Run ./init.sh', 'Confirm server responds on localhost'], passes: false },
+    ], null, 2) + '\n',
+    'claude-progress.txt': `# Project: ${projectName}\n# Last updated: ${new Date().toISOString()} by amp init\n\n## What's done\n(nothing yet — this is a fresh scaffold)\n\n## What's in progress\n(nothing yet)\n\n## What's next (recommended)\n- init.sh brings up the dev server [feature_list.json index: 0]\n  Reason: everything else depends on it.\n\n## Notes for the next session\nRun amp scan to see harness capacity. Run amp boost to install skills.\n`,
+  };
+
+  const added = [];
+  for (const [name, content] of Object.entries(seeds)) {
+    const p = path.join(ROOT, name);
+    if (exists(p)) { console.log(`  ${dim('· kept    ' + name + ' (already exists)')}`); continue; }
+    fs.writeFileSync(p, content);
+    if (name.endsWith('.sh')) { try { fs.chmodSync(p, 0o755); } catch {} }
+    added.push(name);
+    console.log(`  ${CHECK} added   ${name}`);
+  }
+
+  console.log(dim('  ' + '─'.repeat(52)));
+  console.log(dim('  now run ') + cyan('npx amp boost') + dim(' to install skills and hooks.'));
+  console.log('');
+  return 0;
+}
+
+// --- help ---
+function printHelp() {
+  console.log(`
+  ${bold('amp')} ${dim('v' + VERSION)}   ${STAR} ${dim('amp up your Claude Code setup — 10x your loop, one command.')}
+
+  ${bold('usage')}
+    npx amp <command>
+
+  ${bold('commands')}
+    ${cyan('scan')}     read the current project and score harness capacity
+    ${cyan('boost')}    install bespoke pieces (skips files that already exist)
+    ${cyan('show')}     show what was added by the last boost
+    ${cyan('init')}     scaffold a fresh harness in an empty project
+    ${cyan('--help')}   this message
+    ${cyan('--version')} print version
+
+  ${bold('exit codes')}
+    0   scan clean / boost applied / show found record
+    1   scan flagged missing pieces / boost had nothing to add / no record
+
+  ${dim('docs: github.com/Graite0x/amp')}
+`);
+}
+
+// --- main ---
+(async function main() {
+  const arg = process.argv[2];
+  try {
+    switch (arg) {
+      case 'scan': {
+        const { capacity } = runScan();
+        process.exit(capacity >= 100 ? 0 : 1);
+      }
+      case 'boost': process.exit(runBoost());
+      case 'show': process.exit(runShow());
+      case 'init': process.exit(await runInit());
+      case '-v':
+      case '--version': console.log(VERSION); process.exit(0);
+      case '-h':
+      case '--help':
+      case undefined: printHelp(); process.exit(0);
+      default:
+        console.log('');
+        console.log('  ' + red(`unknown command: ${arg}`));
+        printHelp();
+        process.exit(1);
+    }
+  } catch (err) {
+    console.error('');
+    console.error('  ' + red('amp: ') + (err && err.message ? err.message : String(err)));
+    if (process.env.AMP_DEBUG) console.error(err && err.stack);
+    process.exit(1);
+  }
+})();

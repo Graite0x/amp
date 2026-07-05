@@ -1,0 +1,20 @@
+# Project: notes app
+# Last updated: 2026-07-05T09:14:22Z by session 7b3e-4a02
+
+## What's done
+- Dev server starts and serves the landing page on localhost [feature_list.json index: 0]
+- User can sign up with email and password [feature_list.json index: 1]
+- User can log in with existing credentials [feature_list.json index: 2]
+
+## What's in progress
+- User can log out from any authenticated page [feature_list.json index: 3]
+  Status: menu wired up and POST /api/logout clears the session on the server, but the header still shows the logged-in name until a hard reload. Needs a client-side auth state invalidation.
+  Files touched this session: src/components/Header.tsx, src/api/auth.ts
+  Known open issues: client-side auth state (above)
+
+## What's next (recommended)
+- User can create a new note from the notes list [feature_list.json index: 4]
+  Reason: unblocks every later note feature (edit, delete, search).
+
+## Notes for the next session
+The Playwright test for signup is flaky on cold start — the first run after ./init.sh sometimes hits the server before migrations settle. Adding a short wait-for-selector on /login fixed it locally but I did not commit that yet.
